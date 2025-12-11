@@ -1,0 +1,130 @@
+
+
+from tavily import TavilyClient
+tavily_api_key = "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"
+tavily = TavilyClient(api_key=tavily_api_key)
+
+
+def web_search(query):
+    response = tavily.search(query=query, max_results=5, search_depth="basic")
+    print("🔧 Raw Tavily Response:")
+    print(response)  # Optional debug
+    content = ""
+    for result in response.get("results", []):
+        content += result.get("content", "") + "\n\n"
+    return content.strip()
+
+# 📥 Topic input
+topic = "ind vs pak war 2025"
+
+# 🌐 Perform search
+print(f"\n🔍 Searching the web for: {topic}...\n")
+search_content = web_search(topic)
+print("\n📚 Web Research Content Retrieved:\n")
+print(search_content)
+
+
+#-----Langchain Tavily-----#
+
+!pip install -q langchain-tavily
+from tavily import TavilyClient
+
+def web_search_content_only(query):
+    client = TavilyClient(api_key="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")
+    response = client.search(query=query, max_results=5)
+    
+    content = ""
+    for result in response.get("results", []):
+        content += result.get("content", "") + "\n\n"
+    
+    return content.strip()
+
+res = web_search_content_only("Ind vs Pak 2025")
+print(res)
+
+#-------------------------#
+
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+# 🔐 Gemini API Key
+google_api_key = "AIzaSyA_1QSB3tsJdDMJUgkX39FJNUSvvBFsrbg"
+
+# 🤖 Gemini model
+llm = ChatGoogleGenerativeAI(
+    model="gemini-1.5-flash",
+    google_api_key=google_api_key,
+    temperature=0.7
+)
+
+# 📤 Output parser
+parser = StrOutputParser()
+
+# 📄 Summarization prompt
+summary_prompt = ChatPromptTemplate.from_template("""
+You are a research assistant.
+
+Summarize the following content into 4–5 clear, informative bullet points:
+
+{search_content}
+""")
+
+# 🔗 Summarization chain
+summary_chain = summary_prompt | llm | parser
+summary = summary_chain.invoke({"search_content": search_content})
+
+# 📌 Display summary
+print("\n📌 Summary:\n")
+print(summary)
+
+
+# ---------------------------------------
+# 🔹 PART 3: GENERATE SOCIAL MEDIA DRAFTS
+# ---------------------------------------
+from langchain_core.runnables import RunnableParallel
+
+# 📄 Prompts per platform
+linkedin_prompt = ChatPromptTemplate.from_template("""
+You are a social media manager.
+
+Write a professional LinkedIn post based on this summary:
+{summary}
+""")
+
+twitter_prompt = ChatPromptTemplate.from_template("""
+You are a social media expert.
+
+Write a catchy Twitter post under 280 characters based on this summary:
+{summary}
+""")
+
+instagram_prompt = ChatPromptTemplate.from_template("""
+You are a fun and casual content creator.
+
+Write an Instagram caption using emojis and friendly tone based on this summary:
+{summary}
+""")
+
+# 🔗 Platform-specific chains
+linkedin_chain = linkedin_prompt | llm | parser
+twitter_chain = twitter_prompt | llm | parser
+instagram_chain = instagram_prompt | llm | parser
+
+# ⚡ Parallel chain execution
+parallel_chain = RunnableParallel({
+    "LinkedIn": linkedin_chain,
+    "Twitter": twitter_chain,
+    "Instagram": instagram_chain
+})
+
+# 🚀 Generate drafts
+drafts = parallel_chain.invoke({"summary": summary})
+
+# 📢 Display drafts
+print("\n📝 Generated Social Media Drafts:\n")
+for platform, content in drafts.items():
+    print(f"🔹 {platform} Post:\n{content}\n")
+
+
+

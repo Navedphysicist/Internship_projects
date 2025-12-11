@@ -1,0 +1,210 @@
+# 📥 Install required packages
+%pip install -q langchain langchain_openai langchain-postgres langchain-community langchain-core langchain-text-splitters python-dotenv pymupdf
+
+print("✅ All packages installed successfully!")
+
+
+from langchain_community.document_loaders import PyMuPDFLoader, TextLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_core.documents import Document
+from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_postgres import PGEngine, PGVectorStore
+from google.colab import files
+
+print("✅ Imports successful!")
+
+
+from google.colab import userdata
+gemini_key = userdata.get('GEMINI')
+openai_key = userdata.get('OPENAI')
+
+print("📤 Please upload a PDF or text file...")
+uploaded = files.upload()
+file_name = list(uploaded.keys())[0]
+
+print(f"\n✅ File uploaded: {file_name}")
+
+# 📝 Document ID input
+document_id = input("Enter a unique document ID/name (e.g., company_policy_2024): ")
+
+# Clean document ID (replace spaces with underscores, ensure alphanumeric)
+document_id = document_id.strip().replace(' ', '_')
+
+print(f"\n✅ Document ID: {document_id}")
+
+
+file_ext = file_name.lower().split('.')[-1]
+
+if file_ext == 'pdf':
+    loader = PyMuPDFLoader(file_name)
+    print("📄 Loading PDF file...")
+elif file_ext == 'txt':
+    loader = TextLoader(file_name)
+    print("📄 Loading text file...")
+else:
+    raise ValueError(f"Unsupported file type: {file_ext}")
+
+docs = loader.load()
+print(f"✅ Loaded {len(docs)} pages/sections")
+
+# 🔍 Preview document content
+print("\n📄 Document Preview (first 500 characters):")
+print("="*60)
+full_text = ""
+for doc in docs:
+    full_text += doc.page_content + "\n"
+print(full_text[:500])
+print("\n...")
+
+# ✂️ Splitting text using RecursiveCharacterTextSplitter
+splitter = RecursiveCharacterTextSplitter(
+    chunk_size=300,      # Chunk size
+    chunk_overlap=10     # Overlap between chunks
+)
+
+# Combine entire content into single string for chunking
+full_text = ""
+for doc in docs:
+    full_text += doc.page_content + "\n"
+
+# Split into chunks
+text_chunks = splitter.split_text(full_text)
+print(f"✅ Split document into {len(text_chunks)} chunks")
+
+
+# 📋 Preview chunks
+print("\n📋 Sample Chunks:")
+print("="*60)
+for i, chunk in enumerate(text_chunks[:3], 1):
+    print(f"\nChunk {i} ({len(chunk)} characters):")
+    print(chunk[:200] + "..." if len(chunk) > 200 else chunk)
+    print("-"*60)
+
+
+# 🔄 Converting to Document Object
+# LangChain's vector stores expect inputs to be a list of Document objects
+chunks = [Document(page_content=chunk) for chunk in text_chunks]
+print(f"✅ Converted {len(chunks)} text chunks to Document objects")
+
+
+from langchain_openai import OpenAIEmbeddings
+
+embedding_model = OpenAIEmbeddings(model="text-embedding-3-small",api_key = openai_key )
+
+# from langchain_openai import OpenAIEmbeddings
+
+# embedding_model = OpenAIEmbeddings(model="text-embedding-3-small")
+
+from langchain_postgres import PGVector
+
+vector_store = PGVector(
+    embeddings=embedding_model,
+    collection_name="my_docs",
+    connection="postgresql+psycopg://neondb_owner:npg_Rjcp9ABFQHk8@ep-wispy-resonance-a4cmvbrk-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+)
+
+
+# 📥 Adding documents to vector store
+print("🔄 Adding documents to vector store (this may take a moment)...")
+vector_store.add_documents(chunks)
+print(f"✅ Added {len(chunks)} document chunks to vector store")
+
+
+# 🔍 Run a test query
+test_query = input("Enter a test query to search the document: ")
+
+print(f"\n🔄 Searching for: '{test_query}'...")
+
+# Create retriever
+retriever = vector_store.as_retriever(search_kwargs={"k": 4})
+
+# Retrieve relevant documents
+retrieved_docs = retriever.invoke(test_query)
+
+print(f"\n✅ Retrieved {len(retrieved_docs)} relevant chunks:")
+print("="*60)
+for i, doc in enumerate(retrieved_docs, 1):
+    print(f"\n📄 Chunk {i}:")
+    print(doc.page_content[:300] + "..." if len(doc.page_content) > 300 else doc.page_content)
+    print("-"*60)
+
+
+# 🔗 Combine retrieved documents into context string
+def get_context_string(documents):
+    context_text = ""
+    for doc in documents:
+        context_text += doc.page_content + "\n\n"
+    return context_text.strip()
+
+final_retrieved_content = get_context_string(retrieved_docs)
+print("\n📝 Combined Context:")
+print("="*60)
+print(final_retrieved_content[:500] + "..." if len(final_retrieved_content) > 500 else final_retrieved_content)
+
+
+# 🤖 Create LLM
+llm = ChatGoogleGenerativeAI(
+    model="gemini-2.5-flash",
+    google_api_key=gemini_key
+)
+
+print("✅ LLM initialized")
+
+
+# 📄 Create Prompt Template
+prompt = ChatPromptTemplate.from_template("""
+You are a helpful assistant that answers questions based on the provided context from a document.
+
+Answer ONLY using the following context. If the context doesn't contain enough information to answer the question, say "I don't have enough information in the document to answer this question."
+
+Context:
+{context}
+
+Question: {question}
+
+Answer:
+""")
+
+print("✅ Prompt template created")
+
+
+# 🔗 Create Chain
+chain = prompt | llm | StrOutputParser()
+print("✅ RAG chain created")
+
+
+# 💬 Ask a question
+query = input("\nEnter your question about the document: ")
+
+print(f"\n🔄 Processing question: '{query}'...")
+print("="*60)
+
+
+# Step 1: Retrieve documents
+print("\n📥 Step 1: Retrieving relevant documents...")
+retrieved_docs = retriever.invoke(query)
+final_retrieved_content = get_context_string(retrieved_docs)
+
+print(f"✅ Retrieved {len(retrieved_docs)} relevant chunks")
+print(f"📏 Context length: {len(final_retrieved_content)} characters")
+
+
+# Step 2: Generate answer using LLM
+print("\n🤖 Step 2: Generating answer using Google Gemini...")
+
+response = chain.invoke({
+    "question": query,
+    "context": final_retrieved_content
+})
+
+print("\n✅ Answer generated!")
+
+
+# 📊 Display Answer
+print("\n" + "="*60)
+print("💬 ANSWER")
+print("="*60)
+print(response)
+print("\n" + "="*60)
